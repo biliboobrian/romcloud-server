@@ -152,6 +152,8 @@ Toutes les routes (sauf `/api/info`) exigent `Authorization: Bearer <clé>` (ou 
 
 **Clés d’accès générées** (interface web, *Utilisateurs* → *Clés d’accès*), en plus de `API_KEY` et `ADMIN_KEY` : chaque clé (`rct_…`) donne les mêmes droits que `API_KEY`, sur un nombre d’appareils choisi à sa création. Les applications envoient l’identifiant de l’appareil (`X-RomCloud-Device-Id`, ou `?device_id=` pour les images) : un appareil qui a utilisé la clé une fois prend une place ; une fois toutes les places prises, les autres appareils reçoivent `403` (`errors.tokenDeviceLimit`). L’administration peut libérer la place d’un appareil, changer le nombre d’appareils, désactiver ou supprimer une clé. La clé reste affichée dans l’administration, avec un bouton pour la copier et la partager (les clés créées avant cette possibilité n’en gardaient que l’empreinte : à recréer pour pouvoir les copier).
 
+**Systèmes d’une clé** : à la création (cases à cocher), une clé donne accès à *Tous les systèmes* ou seulement à ceux cochés ; modifiable ensuite dans le détail de la clé. Avec une clé limitée, `/api/systems`, la recherche et les favoris ne montrent que ses systèmes ; les autres systèmes, leurs jeux, images et BIOS répondent `403` (`errors.systemNotAllowed`). `/api/status` renvoie `access.systems` (`null` : tous ; sinon `[{ id, name }]`), affiché par les applications au test de connexion.
+
 | Méthode | Route | Description |
 |---|---|---|
 | GET | `/api/info` | Nom, version, clé requise ? |

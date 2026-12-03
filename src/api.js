@@ -10,6 +10,7 @@ import * as play from './play.js';
 import * as lobbies from './lobbies.js';
 import { addBiosFiles, biosFilePath, deleteBios, fetchBiosFromSource, importBiosPack, requireBios, systemBios } from './bios.js';
 import { config, screenscraperEnabled } from './config.js';
+import { db } from './db.js';
 import { diskUsage } from './disk-usage.js';
 import { clearDownloads, downloadStats, listDownloads, trackDownload } from './download-logs.js';
 import { deleteGamesOfSystem, systemDuplicates } from './duplicates.js';
@@ -159,15 +160,52 @@ api.use((req, res, next) => {
   const given = auth.startsWith('Bearer ') ? auth.slice(7) : req.get('x-api-key') || req.query.key;
   const method = routeMethod(req.method, req.path);
   let result = access(method, given, config);
+  req.systemScope = null;
   if (result === 'ok') return next();
   if (result === 'denied') {
     const query = new URLSearchParams(req.url.split('?')[1] || '');
     const generated = tokenAccess(method, given, deviceIdOf((name) => req.get(name), query), accounts.clientInfo(req));
-    if (generated === 'ok') return next();
+    if (generated === 'ok') {
+      req.systemScope = apiTokens.tokenSystems(given);
+      return next();
+    }
     if (generated !== 'unknown') result = generated;
   }
   const [status, code] = TOKEN_ERRORS[result] || [401, 'errors.apiKey'];
   res.status(status).json({ error: token(code), code });
+});
+
+/**
+ * Système visé par une route (clé limitée à certains systèmes) : /systems/:id…, /games/:id…,
+ * /bios/:id…, /core-options?system= ; undefined si la route ne vise pas un système, null si l'élément
+ * n'existe pas (la route répond alors elle-même 404).
+ */
+export function routeSystem(routePath, query = {}) {
+  let m = /^\/systems\/([^/]+)/.exec(routePath);
+  if (m) {
+    try {
+      return decodeURIComponent(m[1]);
+    } catch {
+      return m[1];
+    }
+  }
+  m = /^\/games\/(\d+)/.exec(routePath);
+  if (m) return getGameRow(m[1])?.system_id ?? null;
+  m = /^\/bios\/(\d+)/.exec(routePath);
+  if (m) return db.prepare('SELECT system_id FROM bios WHERE id = ?').get(Number(m[1]))?.system_id ?? null;
+  if (routePath === '/core-options' && query.system) return String(query.system);
+  return undefined;
+}
+
+/** Système [systemId] permis à la requête (clé générée limitée à certains systèmes : req.systemScope). */
+const allowedSystem = (req, systemId) => !req.systemScope || req.systemScope.has(systemId);
+
+// Clé limitée à certains systèmes : les autres sont refusés (jeux, images, BIOS, options).
+api.use((req, res, next) => {
+  if (!req.systemScope) return next();
+  const systemId = routeSystem(req.path, req.query);
+  if (systemId == null || allowedSystem(req, systemId)) return next();
+  res.status(403).json({ error: token('errors.systemNotAllowed'), code: 'errors.systemNotAllowed' });
 });
 
 api.get('/status', (req, res) => {
@@ -176,6 +214,12 @@ api.get('/status', (req, res) => {
     scrapers: { screenscraper: screenscraperEnabled(), libretro: true },
     romsDir: config.romsDir,
     jobs: listJobs().filter((j) => j.status === 'running' || j.status === 'queued').length,
+    // Systèmes permis à la clé utilisée : null -> tous ; sinon [{ id, name }] (montrés par les applications).
+    access: {
+      systems: req.systemScope
+        ? listSystems().filter((sys) => req.systemScope.has(sys.id)).map((sys) => ({ id: sys.id, name: sys.name }))
+        : null,
+    },
   });
 });
 
@@ -189,7 +233,7 @@ const platformOf = (req) => String(req.get('x-romcloud-platform') || req.query.p
 // émulateurs externes des consoles émulées par le moteur intégré. Administration : inchangés.
 api.get('/systems', (req, res) => {
   const platform = platformOf(req);
-  res.json(listSystems({ platform }).map((s) => systemFor(s, platform)));
+  res.json(listSystems({ platform, only: req.systemScope }).map((s) => systemFor(s, platform)));
 });
 
 api.post('/systems', (req, res) => {
@@ -427,7 +471,7 @@ api.post(
 
 // ---- Jeux ----
 // Recherche globale (tous les systèmes) : ?q=mots&limit=300
-api.get('/search', (req, res) => res.json(searchGames(req.query.q, { limit: req.query.limit, platform: platformOf(req) })));
+api.get('/search', (req, res) => res.json(searchGames(req.query.q, { limit: req.query.limit, platform: platformOf(req), only: req.systemScope })));
 
 api.get('/systems/:id/games', (req, res) => res.json(listGames(req.params.id, { q: req.query.q })));
 
@@ -790,7 +834,7 @@ api.put('/account/game-settings', signedIn, (req, res) => {
 // Jeux favoris du profil (téléchargés ou non), du plus récemment ajouté au plus ancien ; seulement
 // ceux des systèmes proposés à la plateforme de l'application.
 api.get('/account/favorites', signedIn, (req, res) => {
-  const systems = new Set(listSystems({ platform: platformOf(req) }).map((s) => s.id));
+  const systems = new Set(listSystems({ platform: platformOf(req), only: req.systemScope }).map((s) => s.id));
   const rows = accounts.favoriteIds(req.auth.user.id).map((id) => getGameRow(id)).filter((r) => r && systems.has(r.system_id));
   res.json(rowsToGames(rows));
 });
@@ -803,7 +847,15 @@ api.delete('/account/favorites/:gameId', signedIn, (req, res) => {
   res.status(204).end();
 });
 // Statistiques du profil : temps de jeu, jeux téléchargés par appareil, jeux les plus joués, dernières parties.
-api.get('/account/stats', signedIn, (req, res) => res.json(profileStats(req.auth.user.id)));
+api.get('/account/stats', signedIn, (req, res) => {
+  const stats = profileStats(req.auth.user.id);
+  // Clé limitée : jeux des autres systèmes retirés des listes (les totaux restent ceux du profil).
+  if (req.systemScope) {
+    stats.topGames = stats.topGames.filter((g) => allowedSystem(req, g.systemId));
+    stats.history = stats.history.filter((g) => allowedSystem(req, g.systemId));
+  }
+  res.json(stats);
+});
 
 api.get('/account/saves', signedIn, (req, res) => res.json(accounts.listSaves(req.auth.user.id, req.query.gameId)));
 /**

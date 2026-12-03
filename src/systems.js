@@ -74,7 +74,8 @@ function rowToSystem(row, stats) {
 const biosCount = (id) => db.prepare('SELECT COUNT(*) AS n FROM bios WHERE system_id = ?').get(id).n;
 
 /** Systèmes ; `platform` : seulement ceux proposés à cette plateforme. */
-export function listSystems({ platform } = {}) {
+/** Systèmes ; [platform] : ceux proposés à cette application ; [only] : Set des identifiants permis (clé limitée). */
+export function listSystems({ platform, only } = {}) {
   const stats = new Map(
     db
       .prepare('SELECT system_id, SUM(parent_id IS NULL) AS game_count, SUM(size) AS total_size FROM games GROUP BY system_id')
@@ -85,7 +86,7 @@ export function listSystems({ platform } = {}) {
     .prepare('SELECT * FROM systems ORDER BY name COLLATE NOCASE')
     .all()
     .map((r) => rowToSystem(r, { ...stats.get(r.id), bios_count: biosCount(r.id) }))
-    .filter((s) => availableOn(s, platform));
+    .filter((s) => availableOn(s, platform) && (!only || only.has(s.id)));
 }
 
 export function getSystem(id) {

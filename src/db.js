@@ -217,6 +217,8 @@ db.exec(`
     token         TEXT,
     prefix        TEXT NOT NULL,
     max_devices   INTEGER NOT NULL,
+    -- Systèmes permis (liste JSON d'identifiants) ; NULL : tous.
+    systems       TEXT,
     disabled      INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     last_used_at  TEXT
@@ -267,7 +269,10 @@ if (!systemColumns.includes('folder_games')) {
   db.exec("UPDATE systems SET folder_games = 1 WHERE id = 'windows' AND NOT EXISTS (SELECT 1 FROM games WHERE system_id = 'windows')");
 }
 // Clé d'accès générée gardée en clair, pour la copier depuis l'administration.
-if (!db.prepare('PRAGMA table_info(api_tokens)').all().some((c) => c.name === 'token')) db.exec('ALTER TABLE api_tokens ADD COLUMN token TEXT');
+const tokenColumns = db.prepare('PRAGMA table_info(api_tokens)').all().map((c) => c.name);
+if (!tokenColumns.includes('token')) db.exec('ALTER TABLE api_tokens ADD COLUMN token TEXT');
+// Systèmes permis à la clé (liste JSON d'identifiants) ; NULL : tous (clés créées avant).
+if (!tokenColumns.includes('systems')) db.exec('ALTER TABLE api_tokens ADD COLUMN systems TEXT');
 const gameColumns = db.prepare('PRAGMA table_info(games)').all().map((c) => c.name);
 // Options des émulateurs intégrés propres au jeu, qui remplacent celles du système (JSON, core-options.js).
 if (!gameColumns.includes('core_options')) db.exec("ALTER TABLE games ADD COLUMN core_options TEXT NOT NULL DEFAULT '{}'");

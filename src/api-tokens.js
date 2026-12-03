@@ -6,6 +6,8 @@
 // libère sa place. La clé est reconnue par son empreinte SHA-256 ; elle est aussi gardée telle quelle,
 // pour que l'administration puisse la copier et la partager à tout moment (sauf les clés créées avant :
 // seule leur empreinte est connue).
+// Une clé peut être limitée à certains systèmes (cases cochées à la création, modifiables ensuite) :
+// les autres ne sont ni listés ni cherchés, et leurs jeux, images et BIOS sont refusés (api.js).
 import crypto from 'node:crypto';
 import { db, transaction } from './db.js';
 import { HttpError } from './http-error.js';
@@ -33,12 +35,37 @@ function validateMaxDevices(value) {
   return n;
 }
 
+/**
+ * Systèmes permis : null (ou absent) -> tous ; sinon liste non vide d'identifiants de systèmes
+ * existants, gardée sans doublons et triée.
+ */
+function validateSystems(value) {
+  if (value == null) return null;
+  if (!Array.isArray(value) || !value.length) throw new HttpError(400, 'errors.tokenSystemsRequired');
+  const ids = [...new Set(value.map(String))].sort();
+  const known = new Set(db.prepare('SELECT id FROM systems').all().map((r) => r.id));
+  const missing = ids.find((id) => !known.has(id));
+  if (missing) throw new HttpError(404, 'errors.systemNotFound', { id: missing });
+  return ids;
+}
+
+const systemsOf = (r) => {
+  if (r.systems == null) return null;
+  try {
+    const list = JSON.parse(r.systems);
+    return Array.isArray(list) ? list.map(String) : null;
+  } catch {
+    return null;
+  }
+};
+
 const tokenRow = (r) => ({
   id: r.id,
   name: r.name,
   prefix: r.prefix,
   token: r.token ?? null,
   maxDevices: r.max_devices,
+  systems: systemsOf(r),
   devices: r.device_count ?? 0,
   disabled: Boolean(r.disabled),
   createdAt: r.created_at,
@@ -90,13 +117,25 @@ export function checkToken(given, deviceId, client = {}) {
   });
 }
 
-/** Crée une clé ([name], [maxDevices] appareils). */
-export function createToken({ name, maxDevices } = {}) {
+/**
+ * Systèmes permis à la clé [given] : Set des identifiants, ou null (tous, ou pas une clé générée).
+ * À appeler une fois la clé acceptée par [checkToken].
+ */
+export function tokenSystems(given) {
+  if (!given || !String(given).startsWith(PREFIX)) return null;
+  const row = db.prepare('SELECT systems FROM api_tokens WHERE token_hash = ?').get(hash(given));
+  const list = row ? systemsOf(row) : null;
+  return list ? new Set(list) : null;
+}
+
+/** Crée une clé ([name], [maxDevices] appareils, [systems] : systèmes permis, null pour tous). */
+export function createToken({ name, maxDevices, systems } = {}) {
   const label = validateName(name);
   const max = validateMaxDevices(maxDevices);
+  const allowed = validateSystems(systems);
   const key = PREFIX + crypto.randomBytes(24).toString('base64url');
-  const { lastInsertRowid } = db.prepare('INSERT INTO api_tokens (name, token_hash, token, prefix, max_devices) VALUES (?, ?, ?, ?, ?)')
-    .run(label, hash(key), key, key.slice(0, PREFIX.length + 6), max);
+  const { lastInsertRowid } = db.prepare('INSERT INTO api_tokens (name, token_hash, token, prefix, max_devices, systems) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(label, hash(key), key, key.slice(0, PREFIX.length + 6), max, allowed && JSON.stringify(allowed));
   return tokenRow(requireToken(lastInsertRowid));
 }
 
@@ -112,13 +151,17 @@ export function tokenDetail(id) {
 }
 
 /**
- * Modifie le nom, le nombre d'appareils ou l'état de la clé. Nombre réduit sous celui des appareils
+ * Modifie le nom, le nombre d'appareils, les systèmes permis (null : tous) ou l'état de la clé. Nombre réduit sous celui des appareils
  * déjà enregistrés : ils gardent l'accès, aucun nouveau n'est accepté tant qu'il y en a trop.
  */
-export function updateToken(id, { name, maxDevices, disabled } = {}) {
+export function updateToken(id, { name, maxDevices, systems, disabled } = {}) {
   const row = requireToken(id);
   if (name !== undefined) db.prepare('UPDATE api_tokens SET name = ? WHERE id = ?').run(validateName(name), row.id);
   if (maxDevices !== undefined) db.prepare('UPDATE api_tokens SET max_devices = ? WHERE id = ?').run(validateMaxDevices(maxDevices), row.id);
+  if (systems !== undefined) {
+    const allowed = validateSystems(systems);
+    db.prepare('UPDATE api_tokens SET systems = ? WHERE id = ?').run(allowed && JSON.stringify(allowed), row.id);
+  }
   if (disabled !== undefined) db.prepare('UPDATE api_tokens SET disabled = ? WHERE id = ?').run(disabled ? 1 : 0, row.id);
   return tokenRow(requireToken(row.id));
 }

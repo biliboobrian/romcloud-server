@@ -186,14 +186,14 @@ export function listGames(systemId, { q } = {}) {
  * fichier (insensible à la casse). Résultats triés par titre, limités à `limit`.
  */
 /** Recherche ; `platform` : seulement dans les systèmes proposés à cette plateforme. */
-export function searchGames(query, { limit = 300, platform } = {}) {
+export function searchGames(query, { limit = 300, platform, only } = {}) {
   const words = String(query || '').trim().split(/\s+/).filter(Boolean).slice(0, 8);
   if (!words.length) return [];
   // « % » et « _ » saisis sont cherchés tels quels (échappés avec « ! »).
   const like = (w) => `%${w.replace(/[!%_]/g, (c) => `!${c}`)}%`;
   let where = `parent_id IS NULL AND ${words.map(() => "(title LIKE ? ESCAPE '!' OR file_name LIKE ? ESCAPE '!')").join(' AND ')}`;
   const params = words.flatMap((w) => [like(w), like(w)]);
-  const systems = listSystems({ platform }).map((s) => s.id);
+  const systems = listSystems({ platform, only }).map((s) => s.id);
   where += ` AND system_id IN (${systems.map(() => '?').join(', ')})`;
   params.push(...systems);
   const max = Math.min(Math.max(Number(limit) || 300, 1), 1000);

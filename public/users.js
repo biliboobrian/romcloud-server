@@ -2,7 +2,7 @@
 // désactivation, suppression), détail d'un profil (sessions par appareil, connexions, temps de jeu,
 // sauvegardes en ligne, erreurs), journal de toutes les connexions et des erreurs des applications,
 // téléchargements (ROM, BIOS, émulateurs du miroir) : qui télécharge quoi, statistiques par profil, appareil, jeu et jour,
-// clés d'accès générées (nombre d'appareils permis, appareils qui les utilisent).
+// clés d'accès générées (nombre d'appareils permis, systèmes permis, appareils qui les utilisent).
 import { formatSize, getLanguage, t } from './i18n.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -14,6 +14,8 @@ let detailId = null;
 /** Clé d'accès ouverte (onglet Clés d'accès) ; createdToken : clé tout juste créée, montrée en tête de liste. */
 let tokenId = null;
 let createdToken = null;
+/** Formulaire de création d'une clé ouvert (onglet Clés d'accès). */
+let tokenForm = false;
 /** Filtres de l'onglet Téléchargements : période (jours, 0 = tout), type, profil (« anonymous »), appareil. */
 const dlFilters = { days: 30, kind: '', userId: '', device: '' };
 
@@ -58,6 +60,7 @@ export function initUsers(h) {
       detailId = null;
       tokenId = null;
       createdToken = null;
+      tokenForm = false;
       render();
     };
   }
@@ -69,6 +72,7 @@ export function openUsers() {
   if (!$('#usersDialog').open) $('#usersDialog').showModal();
   detailId = null;
   tokenId = null;
+  tokenForm = false;
   render();
 }
 
@@ -79,15 +83,22 @@ async function render() {
   $('#downloadsClearBtn').classList.toggle('hidden', tab !== 'downloads' || detailId != null);
   $('#diskRefreshBtn').classList.toggle('hidden', tab !== 'disk' || detailId != null);
   $('#diskRecompressBtn').classList.toggle('hidden', tab !== 'disk' || detailId != null);
-  $('#tokenCreateBtn').classList.toggle('hidden', tab !== 'tokens' || tokenId != null);
+  $('#tokenCreateBtn').classList.toggle('hidden', tab !== 'tokens' || tokenId != null || tokenForm);
   const box = $('#usersContent');
   box.innerHTML = `<p class="muted">${helpers.escapeHtml(t('app.loading'))}</p>`;
   await helpers.guard(async () => {
     if (detailId != null) return renderDetail(box, await helpers.api(`/users/${detailId}`));
     if (tab === 'users') return renderList(box, await helpers.api('/users'));
     if (tab === 'logins') return renderLogins(box, await helpers.api('/logs/logins'));
-    if (tab === 'tokens' && tokenId != null) return renderToken(box, await helpers.api(`/tokens/${tokenId}`));
-    if (tab === 'tokens') return renderTokens(box, await helpers.api('/tokens'));
+    if (tab === 'tokens' && tokenForm) return renderTokenForm(box, await helpers.api('/systems'));
+    if (tab === 'tokens' && tokenId != null) {
+      const [k, systems] = await Promise.all([helpers.api(`/tokens/${tokenId}`), helpers.api('/systems')]);
+      return renderToken(box, k, systems);
+    }
+    if (tab === 'tokens') {
+      const [list, systems] = await Promise.all([helpers.api('/tokens'), helpers.api('/systems')]);
+      return renderTokens(box, list, systems);
+    }
     if (tab === 'disk') return renderDisk(box, await helpers.api(`/logs/disk${diskRefresh ? '?refresh=1' : ''}`));
     if (tab === 'downloads') {
       const query = new URLSearchParams(Object.entries(dlFilters).filter(([, v]) => v !== '' && v != null)).toString();
@@ -439,14 +450,69 @@ function tokenState(k) {
   return k.devices >= k.maxDevices ? ` <span class="tag">${e(t('tokens.full'))}</span>` : '';
 }
 
-function renderTokens(box, tokens) {
+/**
+ * Cases à cocher des systèmes permis : « Tous les systèmes » (null), sinon ceux cochés ([selected] :
+ * identifiants). Lues par [readSystemsPicker].
+ */
+function systemsPicker(systems, selected) {
+  const e = helpers.escapeHtml;
+  const chosen = new Set(selected || []);
+  const hidden = selected ? '' : ' hidden';
+  return `<fieldset class="token-systems">
+    <legend>${e(t('tokens.systems'))}</legend>
+    <label class="inline"><input type="checkbox" data-systems-all${selected ? '' : ' checked'}> <strong>${e(t('tokens.allSystems'))}</strong></label>
+    <div class="actions token-systems-tools${hidden}">
+      <button type="button" class="btn small ghost" data-systems-check="1">${e(t('tokens.checkAll'))}</button>
+      <button type="button" class="btn small ghost" data-systems-check="0">${e(t('tokens.checkNone'))}</button>
+    </div>
+    <div class="token-systems-list${hidden}">${systems.map((sys) => `<label class="inline">
+      <input type="checkbox" data-system="${e(sys.id)}"${chosen.has(sys.id) ? ' checked' : ''}> ${e(sys.name)}</label>`).join('')
+      || `<span class="muted">${e(t('tokens.noSystems'))}</span>`}</div>
+  </fieldset>`;
+}
+
+function bindSystemsPicker(root) {
+  const all = $('[data-systems-all]', root);
+  all.onchange = () => {
+    $('.token-systems-list', root).classList.toggle('hidden', all.checked);
+    $('.token-systems-tools', root).classList.toggle('hidden', all.checked);
+  };
+  for (const btn of $$('[data-systems-check]', root)) {
+    btn.onclick = () => {
+      for (const box of $$('[data-system]', root)) box.checked = btn.dataset.systemsCheck === '1';
+    };
+  }
+}
+
+/** Systèmes cochés : null (tous), ou liste d'identifiants (vide : aucun coché). */
+function readSystemsPicker(root) {
+  if ($('[data-systems-all]', root).checked) return null;
+  return $$('[data-system]', root).filter((box) => box.checked).map((box) => box.dataset.system);
+}
+
+/** Noms des systèmes permis ; null : tous. */
+function systemNames(ids, systems) {
+  if (!ids) return null;
+  const names = new Map(systems.map((sys) => [sys.id, sys.name]));
+  return ids.map((id) => names.get(id) || id);
+}
+
+/** Systèmes permis, en texte court : « Tous les systèmes », « Super Nintendo, Game Boy +3 ». */
+function systemsLabel(ids, systems) {
+  const list = systemNames(ids, systems);
+  if (!list) return t('tokens.allSystems');
+  return list.length > 3 ? `${list.slice(0, 3).join(', ')} +${list.length - 3}` : list.join(', ');
+}
+
+function renderTokens(box, tokens, systems) {
   const e = helpers.escapeHtml;
   box.innerHTML = `${createdBanner()}<p class="muted">${e(t('tokens.hint'))}</p>${table(
-    [t('tokens.name'), t('tokens.key'), t('tokens.devices'), t('tokens.lastUsed'), ''],
+    [t('tokens.name'), t('tokens.key'), t('tokens.devices'), t('tokens.systems'), t('tokens.lastUsed'), ''],
     tokens.map((k) => `<tr data-token="${k.id}" class="clickable${k.disabled ? ' disabled' : ''}">
       <td><strong>${e(k.name)}</strong>${tokenState(k)}<br><span class="muted">${e(t('users.created', { date: formatDate(k.createdAt) }))}</span></td>
       <td><code>${e(k.prefix)}…</code> ${copyButton(k.token)}</td>
       <td>${e(t('tokens.devicesUsed', { n: k.devices, max: k.maxDevices }))}</td>
+      <td title="${e((systemNames(k.systems, systems) || [t('tokens.allSystems')]).join(', '))}">${e(systemsLabel(k.systems, systems))}</td>
       <td>${e(formatDate(k.lastUsedAt))}</td>
       <td><button class="btn small">${e(t('users.open'))}</button></td>
     </tr>`),
@@ -462,7 +528,7 @@ function renderTokens(box, tokens) {
   }
 }
 
-function renderToken(box, k) {
+function renderToken(box, k, systems) {
   const e = helpers.escapeHtml;
   box.innerHTML = `
     <div class="user-head">
@@ -479,6 +545,8 @@ function renderToken(box, k) {
         <button class="btn small danger" data-delete>${e(t('tokens.delete'))}</button>
       </div>
     </div>
+    <section class="user-section token-systems-section">${systemsPicker(systems, k.systems)}
+      <div class="actions"><button class="btn small primary" data-save-systems>${e(t('tokens.saveSystems'))}</button></div></section>
     <section class="user-section"><h4>${e(t('tokens.devices'))}</h4>
     ${table([t('tokens.deviceCol'), t('tokens.deviceId'), t('tokens.firstSeen'), t('users.lastSeen'), t('users.ip'), ''], k.deviceList.map((d) => `<tr>
       <td>${e(device(d))}</td><td><code>${e(d.deviceId)}</code></td><td>${e(formatDate(d.firstSeenAt))}</td>
@@ -502,6 +570,17 @@ function renderToken(box, k) {
     if (max && Number(max) !== k.maxDevices) update({ maxDevices: Number(max) });
   };
   $('[data-toggle]', box).onclick = () => update({ disabled: !k.disabled });
+  const picker = $('.token-systems-section', box);
+  bindSystemsPicker(picker);
+  $('[data-save-systems]', box).onclick = () => {
+    const chosen = readSystemsPicker(picker);
+    if (chosen && !chosen.length) return helpers.toast(t('tokens.systemsRequired'));
+    helpers.guard(async () => {
+      await helpers.api(`/tokens/${k.id}`, { method: 'PUT', body: { systems: chosen } });
+      helpers.toast(t('tokens.systemsSaved'));
+      render();
+    });
+  };
   $('[data-delete]', box).onclick = () => helpers.guard(async () => {
     if (!confirm(t('tokens.confirmDelete', { name: k.name }))) return;
     await helpers.api(`/tokens/${k.id}`, { method: 'DELETE' });
@@ -518,14 +597,46 @@ function renderToken(box, k) {
 }
 
 function createToken() {
-  const name = prompt(t('tokens.namePrompt'));
-  if (!name) return;
-  const max = prompt(t('tokens.maxPrompt'), '1');
-  if (!max) return;
-  helpers.guard(async () => {
-    const created = await helpers.api('/tokens', { method: 'POST', body: { name: name.trim(), maxDevices: Number(max) } });
-    createdToken = created.token;
-    tokenId = null;
+  tokenForm = true;
+  tokenId = null;
+  createdToken = null;
+  render();
+}
+
+/** Création d'une clé : nom, nombre d'appareils, systèmes permis (cases à cocher). */
+function renderTokenForm(box, systems) {
+  const e = helpers.escapeHtml;
+  box.innerHTML = `
+    <div class="user-head">
+      <button class="btn small ghost" data-back>← ${e(t('users.back'))}</button>
+      <h4>${e(t('tokens.create'))}</h4>
+    </div>
+    <form class="form token-form">
+      <label><span>${e(t('tokens.namePrompt'))}</span> <input name="name" required maxlength="64" autocomplete="off"></label>
+      <label><span>${e(t('tokens.maxPrompt'))}</span> <input name="maxDevices" type="number" min="1" max="1000" value="1" required></label>
+      ${systemsPicker(systems, null)}
+      <div class="dialog-foot"><button class="btn primary">${e(t('tokens.createBtn'))}</button></div>
+    </form>`;
+  const form = $('form', box);
+  bindSystemsPicker(form);
+  $('[data-back]', box).onclick = () => {
+    tokenForm = false;
     render();
-  });
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const chosen = readSystemsPicker(form);
+    if (chosen && !chosen.length) return helpers.toast(t('tokens.systemsRequired'));
+    helpers.guard(async () => {
+      const created = await helpers.api('/tokens', {
+        method: 'POST',
+        body: { name: form.elements.name.value.trim(), maxDevices: Number(form.elements.maxDevices.value), systems: chosen },
+      });
+      createdToken = created.token;
+      tokenForm = false;
+      tokenId = null;
+      render();
+    });
+  };
+  form.elements.name.focus();
 }
