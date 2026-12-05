@@ -22,7 +22,7 @@ const item = (appid, name, reviews) => ({
   reviews: reviews ? { summary_filtered: { review_count: reviews, percent_positive: 94 } } : undefined,
   basic_info: { short_description: `Résumé de ${name} ${appid}`, developers: [{ name: `Studio ${appid}` }], publishers: [{ name: 'Éditeur' }] },
   release: { steam_release_date: 1784041178 },
-  assets: { asset_url_format: `steam/apps/${appid}/\${FILENAME}?t=1`, library_capsule: 'abc/library_capsule.jpg', header: 'def/header.jpg' },
+  assets: { asset_url_format: `steam/apps/${appid}/\${FILENAME}?t=1`, library_capsule: 'abc/library_capsule.jpg', header: 'def/header.jpg', library_hero: 'ghi/library_hero.jpg' },
   screenshots: { all_ages_screenshots: [{ filename: `steam/apps/${appid}/s2.jpg`, ordinal: 2 }, { filename: `steam/apps/${appid}/s1.jpg`, ordinal: 1 }] },
 });
 
@@ -82,6 +82,8 @@ test('Steam : nom exact, le jeu le plus commenté parmi ceux du même nom ; par 
   assert.deepEqual(found.rating, { score: 94, count: 1990 });
   assert.equal(found.media.boxart, 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4297840/abc/library_capsule.jpg?t=1');
   assert.equal(found.media.screenshot, 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4297840/s1.jpg');
+  // Image « hero » de la bibliothèque : image de fond.
+  assert.equal(found.media.background, 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4297840/ghi/library_hero.jpg?t=1');
   assert.ok(calls.some((u) => u.includes('l=french')));
 
   calls = mockSteam();

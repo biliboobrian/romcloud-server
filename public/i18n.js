@@ -426,6 +426,7 @@ const dict = {
 
     'game.title': 'Game',
     'game.boxart': 'Box art',
+    'game.background': 'Background',
     'game.screenshot': 'Screenshot 1',
     'game.screenshotN': 'Screenshot {n}',
     'game.addImage': 'Add',
@@ -974,6 +975,7 @@ const dict = {
 
     'game.title': 'Jeu',
     'game.boxart': 'Jaquette',
+    'game.background': 'Image de fond',
     'game.screenshot': 'Capture 1',
     'game.screenshotN': 'Capture {n}',
     'game.addImage': 'Ajouter',

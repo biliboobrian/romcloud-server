@@ -35,6 +35,7 @@ import {
   replaceWithVersion,
   requireGameRow,
   rowsToGames,
+  MEDIA_TYPES,
   SCREENSHOT_TYPES,
   deleteGameMedia,
   safeFileName,
@@ -637,8 +638,6 @@ api.post('/games/:id/chd', (req, res) => {
 // Jeu PC : nouvelle version ({ gameId } : jeu en dossier du même système, ajouté à côté) ; ses fichiers
 // remplacent ceux du jeu, qui garde sa fiche, ses sauvegardes et son temps de jeu. Renvoie le jeu.
 api.post('/games/:id/replace', (req, res) => res.json(replaceWithVersion(req.params.id, req.body?.gameId)));
-
-const MEDIA_TYPES = ['boxart', ...SCREENSHOT_TYPES];
 
 api.get('/games/:id/media/:type', async (req, res) => {
   const { type } = req.params;

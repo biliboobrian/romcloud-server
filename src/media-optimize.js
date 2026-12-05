@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db } from './db.js';
 import { config } from './config.js';
-import { SCREENSHOT_TYPES } from './library.js';
+import { MEDIA_TYPES } from './library.js';
 
 /** Côté le plus long d'un original, en pixels (jaquettes de ScreenScraper : souvent 1000 à 2000 px). */
 export const MAX_SIZE = 1600;
@@ -84,7 +84,7 @@ export async function optimizeOriginal(buffer, ext) {
 
 // ---- Images déjà gardées ----
 
-const mediaColumns = () => ['boxart', ...SCREENSHOT_TYPES];
+const mediaColumns = () => MEDIA_TYPES;
 const VARIANTS_DIR = '_variants';
 
 /** Versions réduites d'une image (dossier _variants) : retirées quand l'original change de nom. */

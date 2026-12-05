@@ -56,3 +56,39 @@ test('LaunchBox : toutes les images d’un type, région préférée d’abord',
   assert.equal(names.length, 3);
   assert.equal(names[0], 'eu.png');
 });
+
+test('image de fond : enregistrée, servie comme média « background », supprimée sans toucher aux captures', async () => {
+  const before = gameWithParts(id).screenshotCount;
+  let game = await saveCustomMedia(id, 'background', png(9), 'image/png');
+  assert.equal(game.hasBackground, true);
+  assert.equal(content('background'), 'image 9');
+  game = deleteGameMedia(id, 'background');
+  assert.equal(game.hasBackground, false);
+  assert.equal(game.screenshotCount, before);
+});
+
+test('LaunchBox : image de fond (« Fanart - Background »)', async () => {
+  const { launchboxMeta } = await import('../src/scraper/launchbox.js');
+  const meta = launchboxMeta(1, { Name: 'Chrono Trigger' }, [], [{ type: 'Fanart - Background', region: null, file: 'bg.jpg' }], ['eu']);
+  assert.equal(meta.media.background.split('/').pop(), 'bg.jpg');
+});
+
+test('base LaunchBox refaite quand un type d’image a été ajouté (image de fond)', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { IMAGE_TYPES, missingImageTypes } = await import('../src/scraper/launchbox.js');
+  const file = path.join(os.tmpdir(), `romcloud-launchbox-images-${process.pid}.db`);
+  fs.rmSync(file, { force: true });
+  // Base d'une version précédente (sans liste) : jaquettes et captures, pas d'image de fond.
+  const db1 = new DatabaseSync(file);
+  db1.exec('CREATE TABLE images (id INTEGER NOT NULL, type TEXT NOT NULL, region TEXT, file TEXT NOT NULL)');
+  db1.prepare("INSERT INTO images VALUES (1, 'Box - Front', NULL, 'a.png')").run();
+  db1.close();
+  assert.ok(missingImageTypes(file).includes('Fanart - Background'));
+  // Base importée avec la liste des types : rien ne manque.
+  const db2 = new DatabaseSync(file);
+  db2.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  db2.prepare("INSERT INTO meta VALUES ('imageTypes', ?)").run(JSON.stringify([...IMAGE_TYPES]));
+  db2.close();
+  assert.deepEqual(missingImageTypes(file), []);
+  fs.rmSync(file, { force: true });
+});

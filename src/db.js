@@ -312,6 +312,8 @@ if (!gameColumns.includes('version_chosen')) db.exec('ALTER TABLE games ADD COLU
 if (!gameColumns.includes('version_mtime')) db.exec('ALTER TABLE games ADD COLUMN version_mtime INTEGER');
 if (!gameColumns.includes('packed_files')) db.exec('ALTER TABLE games ADD COLUMN packed_files INTEGER NOT NULL DEFAULT 0');
 if (!gameColumns.includes('packed_size')) db.exec('ALTER TABLE games ADD COLUMN packed_size INTEGER');
+// Image de fond du jeu (fanart, « hero » de Steam), affichée derrière la bannière et la fiche des applications.
+if (!gameColumns.includes('background')) db.exec('ALTER TABLE games ADD COLUMN background TEXT');
 // Captures d'écran 2 à 4 (« screenshot » : la première).
 for (const column of ['screenshot2', 'screenshot3', 'screenshot4']) {
   if (!gameColumns.includes(column)) db.exec(`ALTER TABLE games ADD COLUMN ${column} TEXT`);

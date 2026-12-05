@@ -107,6 +107,8 @@ export function steamMeta(item, genre) {
       coverFallback: assetUrl(assets, assets.header || assets.main_capsule),
       screenshot: shots[0] || null,
       screenshots: shots.slice(1),
+      // Image « hero » de la bibliothèque Steam (sans logo) : image de fond ; fond de la page à défaut.
+      background: assetUrl(assets, assets.library_hero_2x || assets.library_hero || assets.page_background),
     },
     url: `${STORE}/app/${item.appid}/`,
   };

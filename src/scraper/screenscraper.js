@@ -136,6 +136,8 @@ function parseGame(jeu) {
       coverFallback: pickMedia(medias, ['wheel'], regions),
       screenshot: pickMedia(medias, ['ss', 'sstitle'], regions),
       screenshots: [pickMedia(medias, ['ss'], regions), pickMedia(medias, ['sstitle'], regions)].filter(Boolean),
+      // Image de fond (fanart) : derrière la bannière et la fiche des applications.
+      background: pickMedia(medias, ['fanart'], regions),
     },
     details: parseDetails(jeu, title),
   };

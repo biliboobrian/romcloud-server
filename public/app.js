@@ -792,8 +792,8 @@ function fillGameDialog(game, bust = '') {
   const shots = game.screenshotCount ?? (game.hasScreenshot ? 1 : 0);
   for (const slot of $$('.media-slot')) {
     const type = slot.dataset.type;
-    const index = type === 'boxart' ? -1 : type === 'screenshot' ? 0 : Number(type.slice(-1)) - 1;
-    const has = index < 0 ? game.hasBoxart : index < shots;
+    const index = type === 'boxart' || type === 'background' ? -1 : type === 'screenshot' ? 0 : Number(type.slice(-1)) - 1;
+    const has = type === 'background' ? Boolean(game.hasBackground) : index < 0 ? game.hasBoxart : index < shots;
     slot.classList.toggle('hidden', index > shots);
     $('img', slot).src = has ? mediaUrl(game, type, bust) : '';
     $('.btn span', slot).textContent = t(has ? 'game.replace' : 'game.addImage');

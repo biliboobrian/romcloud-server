@@ -125,8 +125,9 @@ export const LAUNCHBOX_PLATFORMS = {
 };
 
 const KNOWN_PLATFORMS = new Set(Object.values(LAUNCHBOX_PLATFORMS).flat());
-// Images gardées : jaquette, capture de jeu, écran-titre (repli de l'une ou l'autre).
-const IMAGE_TYPES = new Set(['Box - Front', 'Screenshot - Gameplay', 'Screenshot - Game Title']);
+// Images gardées : jaquette, capture de jeu, écran-titre (repli de l'une ou l'autre), image de fond.
+// Un type ajouté ensuite fait refaire l'import (missingImageTypes).
+export const IMAGE_TYPES = new Set(['Box - Front', 'Screenshot - Gameplay', 'Screenshot - Game Title', 'Fanart - Background']);
 // Région d'image LaunchBox de chaque code de région préféré (SCRAPE_REGIONS).
 const IMAGE_REGIONS = { fr: ['France'], eu: ['Europe'], wor: ['World'], us: ['North America', 'United States'], jp: ['Japan'], ss: [] };
 
@@ -228,6 +229,7 @@ export async function importExport(zipFile) {
     // Plateformes importées : une plateforme ajoutée ensuite (LAUNCHBOX_PLATFORMS) fait refaire l'import.
     db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     db.prepare("INSERT INTO meta (key, value) VALUES ('platforms', ?)").run(JSON.stringify([...KNOWN_PLATFORMS]));
+    db.prepare("INSERT INTO meta (key, value) VALUES ('imageTypes', ?)").run(JSON.stringify([...IMAGE_TYPES]));
   } catch (err) {
     db.exec('ROLLBACK');
     db.close();
@@ -268,13 +270,31 @@ export function missingPlatforms(file) {
   }
 }
 
-/** Base avec toutes les plateformes connues (vérifié une fois par lancement du serveur ou par import). */
+/**
+ * Types d'images de IMAGE_TYPES absents de la base [file] (importée avant leur ajout) ; base d'une
+ * version précédente sans la liste : ceux qu'elle n'a pas.
+ */
+export function missingImageTypes(file) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    const listed = hasMeta ? db.prepare("SELECT value FROM meta WHERE key = 'imageTypes'").get()?.value : null;
+    const imported = listed ? JSON.parse(listed) : db.prepare('SELECT DISTINCT type FROM images').all().map((r) => r.type);
+    return [...IMAGE_TYPES].filter((t) => !imported.includes(t));
+  } finally {
+    db.close();
+  }
+}
+
+/** Base avec toutes les plateformes et images connues (vérifié une fois par lancement du serveur ou par import). */
 function hasAllPlatforms(file) {
   if (platformsChecked) return true;
   try {
     const missing = missingPlatforms(file);
     if (missing.length) console.log(`[launchbox] Nouvelles plateformes (${missing.join(', ')}) : base refaite`);
-    platformsChecked = !missing.length;
+    const images = missingImageTypes(file);
+    if (images.length) console.log(`[launchbox] Nouvelles images (${images.join(', ')}) : base refaite`);
+    platformsChecked = !missing.length && !images.length;
   } catch {
     platformsChecked = true; // base illisible : gardée, comme avant
   }
@@ -401,6 +421,7 @@ export function launchboxMeta(id, data, names, images, regions) {
       screenshots: ['Screenshot - Gameplay', 'Screenshot - Game Title', 'Screenshot - Game Select', 'Screenshot - High Scores']
         .flatMap((type) => pickImages(images, type, regions))
         .slice(0, 4),
+      background: pickImage(images, 'Fanart - Background', regions),
     },
     details: compactDetails({
       otherTitles: names.filter((n) => n.name !== data.Name).map((n) => ({ region: null, text: n.name })),

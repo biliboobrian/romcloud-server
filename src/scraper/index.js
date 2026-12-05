@@ -179,6 +179,7 @@ export async function scrapeGame(gameId, source = 'auto') {
         meta.media.coverFallback ||= st.media.coverFallback;
         meta.media.screenshot ||= st.media.screenshot;
         addScreenshots(meta, st.media.screenshots);
+        meta.media.background ||= st.media.background;
         meta.details = mergeDetails(meta.details, { links: [{ label: 'Steam', url: st.url }] });
         usedSources.push('steam');
       }
@@ -246,6 +247,7 @@ export async function scrapeGame(gameId, source = 'auto') {
     meta.media.coverFallback ||= lb.media.coverFallback;
     meta.media.screenshot ||= lb.media.screenshot;
     addScreenshots(meta, lb.media.screenshots);
+    meta.media.background ||= lb.media.background;
     meta.details = mergeDetails(meta.details, lb.details);
     if (!usedSources.includes('launchbox')) usedSources.push('launchbox');
   };
@@ -354,6 +356,8 @@ export async function scrapeGame(gameId, source = 'auto') {
     }
   }
   const screenshotColumns = shots.length ? SCREENSHOT_TYPES.map((type, i) => shots[i] ?? null) : null;
+  // Image de fond (fanart, « hero » de Steam) ; rien de trouvé : celle d'avant est gardée.
+  const background = meta.media.background ? await downloadMedia(meta.media.background, dir, 'background').catch(() => null) : null;
 
   db.prepare(
     `UPDATE games SET
@@ -366,6 +370,7 @@ export async function scrapeGame(gameId, source = 'auto') {
        players = COALESCE(?, players),
        rating = COALESCE(?, rating),
        boxart = COALESCE(?, boxart),
+       background = COALESCE(?, background),
        details = ?,
        updated_at = datetime('now')
      WHERE id = ?`,
@@ -379,6 +384,7 @@ export async function scrapeGame(gameId, source = 'auto') {
     meta.players ?? null,
     meta.rating ?? null,
     boxart,
+    background,
     // Nouvelles informations d'abord, complétées par celles d'un scraping précédent.
     JSON.stringify(mergeDetails(meta.details, parseStoredDetails(row.details))),
     row.id,
