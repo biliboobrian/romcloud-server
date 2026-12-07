@@ -18,7 +18,7 @@ RUN apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/t
  && chmod +x /opt/chdman/run \
  && /opt/chdman/run help > /tmp/chdman-help.txt 2>&1; grep -q "chdman" /tmp/chdman-help.txt || { cat /tmp/chdman-help.txt; exit 1; }
 
-FROM node:24-alpine
+FROM node:26-alpine
 
 # Version affichée par le serveur (tag de la publication, passé par la CI).
 ARG VERSION=""
