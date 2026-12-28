@@ -12,7 +12,7 @@ process.env.GAME_BANDWIDTH_MBPS = '1.6'; // 200 Ko/s
 const express = (await import('express')).default;
 const { api } = await import('../src/api.js');
 const { db } = await import('../src/db.js');
-const { RateLimiter } = await import('../src/throttle.js');
+const { RateLimiter, clientAddress, isLocalAddress } = await import('../src/throttle.js');
 
 // Jeu de 100 Ko dans le dossier des ROMs.
 fs.mkdirSync(path.join(dataDir, 'roms', 'snes'), { recursive: true });
@@ -28,9 +28,11 @@ const server = await new Promise((resolve) => {
 });
 after(() => server.close());
 
-const request = (pathname, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+// Requête venue d'Internet par un proxy inverse local (X-Forwarded-For) ; { local: true } : appareil du réseau local.
+const request = (pathname, headers = {}, method = 'GET', { local = false } = {}) => new Promise((resolve, reject) => {
   const started = performance.now();
-  const req = http.request({ host: '127.0.0.1', port: server.address().port, path: pathname, headers, method, agent: false }, (res) => {
+  const from = local ? {} : { 'X-Forwarded-For': '10.0.0.7, 203.0.113.5' };
+  const req = http.request({ host: '127.0.0.1', port: server.address().port, path: pathname, headers: { ...from, ...headers }, method, agent: false }, (res) => {
     const chunks = [];
     res.on('data', (c) => chunks.push(c));
     res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), ms: performance.now() - started }));
@@ -123,18 +125,18 @@ const settings = (method, body) => new Promise((resolve, reject) => {
 
 test('réglage de l’administration : lu, changé sans redémarrage, gardé en base', async () => {
   // Valeur de départ : GAME_BANDWIDTH_MBPS.
-  assert.deepEqual((await settings('GET')).json, { gameBandwidthMbps: 1.6 });
+  assert.deepEqual((await settings('GET')).json, { gameBandwidthMbps: 1.6, gameBandwidthLanExempt: true });
   for (const bad of [-1, 'vite', 1e9, true]) assert.equal((await settings('PUT', { gameBandwidthMbps: bad })).status, 400);
-  assert.deepEqual((await settings('GET')).json, { gameBandwidthMbps: 1.6 });
+  assert.equal((await settings('GET')).json.gameBandwidthMbps, 1.6);
 
   // Sans limite (champ vidé) : téléchargement immédiat.
-  assert.deepEqual((await settings('PUT', { gameBandwidthMbps: '' })).json, { gameBandwidthMbps: 0 });
+  assert.equal((await settings('PUT', { gameBandwidthMbps: '' })).json.gameBandwidthMbps, 0);
   const free = await request(file);
   assert.ok(free.body.equals(rom));
   assert.ok(free.ms < 250, `durée : ${Math.round(free.ms)} ms`);
 
   // Nouvelle limite (400 Ko/s) : appliquée au téléchargement suivant.
-  assert.deepEqual((await settings('PUT', { gameBandwidthMbps: '3.2' })).json, { gameBandwidthMbps: 3.2 });
+  assert.equal((await settings('PUT', { gameBandwidthMbps: '3.2' })).json.gameBandwidthMbps, 3.2);
   const limited = await request(file);
   assert.ok(limited.body.equals(rom));
   assert.ok(limited.ms >= 100 && limited.ms < 2000, `durée : ${Math.round(limited.ms)} ms`);
@@ -152,4 +154,32 @@ test('limite changée pendant un envoi', async () => {
   await new Promise((resolve) => stream.on('end', resolve));
   assert.equal(size, 500_000);
   assert.ok(performance.now() - started < 1500);
+});
+
+test('adresses du réseau local', () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.1', '192.168.1.90', '169.254.3.4', '::1', '::ffff:192.168.1.90', 'fd12:3456::1', 'fe80::1%eth0']) assert.ok(isLocalAddress(ip), ip);
+  for (const ip of ['203.0.113.5', '172.32.0.1', '192.169.1.1', '100.64.0.1', '::ffff:8.8.8.8', '2001:db8::1', '', 'local', undefined]) assert.ok(!isLocalAddress(ip), String(ip));
+  const req = (peer, forwarded) => ({ socket: { remoteAddress: peer }, headers: forwarded ? { 'x-forwarded-for': forwarded } : {} });
+  assert.equal(clientAddress(req('192.168.1.90')), '192.168.1.90');
+  // Proxy inverse local : dernière adresse de l'en-tête (les premières viennent du client).
+  assert.equal(clientAddress(req('::ffff:192.168.16.3', '192.168.1.1, 203.0.113.5')), '203.0.113.5');
+  assert.equal(clientAddress(req('192.168.16.3', '192.168.1.90')), '192.168.1.90');
+  // Connexion directe depuis Internet : l'en-tête, fourni par le client, est ignoré.
+  assert.equal(clientAddress(req('203.0.113.5', '192.168.1.90')), '203.0.113.5');
+});
+
+test('réseau local exempté de la limite, sauf réglage contraire', async () => {
+  await settings('PUT', { gameBandwidthMbps: 1.6 });
+  // Appareil du réseau local : plein débit ; par le proxy depuis le réseau local aussi.
+  const lan = await request(file, {}, 'GET', { local: true });
+  assert.ok(lan.body.equals(rom));
+  assert.ok(lan.ms < 250, `durée : ${Math.round(lan.ms)} ms`);
+  assert.ok((await request(file, { 'X-Forwarded-For': '192.168.1.90' })).ms < 250);
+  // Appareil d'Internet qui se dit local (en-tête en tête de liste) : limité.
+  assert.ok((await request(file, { 'X-Forwarded-For': '192.168.1.90, 203.0.113.5' })).ms >= 300);
+
+  assert.equal((await settings('PUT', { gameBandwidthLanExempt: 'non' })).status, 400);
+  assert.deepEqual((await settings('PUT', { gameBandwidthLanExempt: false })).json, { gameBandwidthMbps: 1.6, gameBandwidthLanExempt: false });
+  assert.ok((await request(file, {}, 'GET', { local: true })).ms >= 300);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'gameBandwidthLanExempt'").get().value, '0');
 });

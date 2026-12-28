@@ -1,7 +1,9 @@
 // Limiteur de débit des jeux envoyés aux applications : un seul débit, partagé entre tous les
 // téléchargements en cours, pour ne pas saturer le débit montant de la connexion. Réglé dans
-// l'interface d'administration (onglet Téléchargements), sinon par GAME_BANDWIDTH_MBPS.
+// l'interface d'administration (onglet Téléchargements), sinon par GAME_BANDWIDTH_MBPS. Les appareils
+// du réseau local, qui ne passent pas par la connexion Internet, ne sont pas limités (réglable).
 import fs from 'node:fs';
+import net from 'node:net';
 import { pipeline, Transform } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { config } from './config.js';
@@ -57,21 +59,67 @@ db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT N
 // Plus haut débit accepté (Mbit/s) : au-delà, autant ne pas limiter.
 export const MAX_BANDWIDTH_MBPS = 100000;
 
+const readSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
+const writeSetting = (key, value) =>
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, String(value));
+
 /** Débit des jeux en Mbit/s (0 : pas de limite) : réglage enregistré, sinon GAME_BANDWIDTH_MBPS. */
 function storedBandwidth() {
-  const row = db.prepare("SELECT value FROM settings WHERE key = 'gameBandwidthMbps'").get();
-  const mbps = Number(row ? row.value : config.gameBandwidthMbps);
+  const mbps = Number(readSetting('gameBandwidthMbps') ?? config.gameBandwidthMbps);
   return mbps > 0 && mbps <= MAX_BANDWIDTH_MBPS ? mbps : 0;
 }
 
 let bandwidthMbps = storedBandwidth();
+// Réseau local non limité, sauf réglage contraire.
+let lanExempt = readSetting('gameBandwidthLanExempt') !== '0';
 const limiter = new RateLimiter(bandwidthMbps > 0 ? bandwidthMbps * 125000 : Infinity);
 
 /** Débit total d'envoi des jeux, en Mbit/s ; 0 : pas de limite. */
 export const gameBandwidthMbps = () => bandwidthMbps;
 
-/** Limiteur des jeux, null sans limite. */
-export const gameLimiter = () => (bandwidthMbps > 0 ? limiter : null);
+/** Vrai si les appareils du réseau local ne sont pas limités. */
+export const gameBandwidthLanExempt = () => lanExempt;
+
+/**
+ * Adresse du réseau local : boucle locale, plages privées (10/8, 172.16/12, 192.168/16), lien local,
+ * et leurs équivalents IPv6 (::1, fc00::/7, fe80::/10). Les adresses 100.64/10 (CGNAT, Tailscale) n'en
+ * sont pas : elles passent par la connexion Internet.
+ */
+export function isLocalAddress(address) {
+  let ip = String(address ?? '').trim().replace(/^\[|\]$/g, '').replace(/%.*$/, '').toLowerCase();
+  if (ip.startsWith('::ffff:') && net.isIPv4(ip.slice(7))) ip = ip.slice(7);
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  if (!net.isIPv6(ip)) return false;
+  return ip === '::1' || /^f[cd]/.test(ip) || /^fe[89ab]/.test(ip);
+}
+
+/**
+ * Adresse de l'appareil qui fait la requête. Derrière un proxy inverse du réseau local (connexion
+ * venue d'une adresse locale, avec X-Forwarded-For) : la dernière adresse de l'en-tête, ajoutée par
+ * ce proxy (les précédentes, fournies par le client, ne sont pas fiables). Sinon celle de la connexion.
+ */
+export function clientAddress(req) {
+  const peer = req.socket?.remoteAddress ?? '';
+  const forwarded = String(req.headers?.['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return forwarded.length && isLocalAddress(peer) ? forwarded[forwarded.length - 1] : peer;
+}
+
+/** Limiteur des jeux pour cette requête, null sans limite (aucun débit fixé, ou appareil du réseau local exempté). */
+export function gameLimiter(req) {
+  if (!(bandwidthMbps > 0)) return null;
+  return lanExempt && isLocalAddress(clientAddress(req)) ? null : limiter;
+}
+
+/** Enregistre si les appareils du réseau local échappent à la limite (appliqué aux téléchargements suivants). */
+export function setGameBandwidthLanExempt(value) {
+  if (typeof value !== 'boolean') throw new HttpError(400, 'errors.invalidSettings');
+  writeSetting('gameBandwidthLanExempt', value ? '1' : '0');
+  lanExempt = value;
+  return value;
+}
 
 /**
  * Enregistre le débit des jeux (Mbit/s ; 0 ou vide : pas de limite), appliqué tout de suite, y compris
@@ -80,7 +128,7 @@ export const gameLimiter = () => (bandwidthMbps > 0 ? limiter : null);
 export function setGameBandwidthMbps(value) {
   const mbps = value === '' || value == null ? 0 : Number(value);
   if (typeof value === 'boolean' || !Number.isFinite(mbps) || mbps < 0 || mbps > MAX_BANDWIDTH_MBPS) throw new HttpError(400, 'errors.invalidSettings');
-  db.prepare("INSERT INTO settings (key, value) VALUES ('gameBandwidthMbps', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(mbps));
+  writeSetting('gameBandwidthMbps', mbps);
   bandwidthMbps = mbps;
   limiter.setRate(mbps > 0 ? mbps * 125000 : Infinity);
   return mbps;

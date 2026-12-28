@@ -234,6 +234,7 @@ function renderDownloads(box, stats, rows, settings) {
       <label for="dlLimit">${e(t('downloads.limit'))}</label>
       <input id="dlLimit" type="number" min="0" max="100000" step="any" inputmode="decimal" placeholder="${e(t('downloads.limitNone'))}" value="${settings.gameBandwidthMbps || ''}">
       <span>Mbit/s</span>
+      <label class="dl-lan" title="${e(t('downloads.limitLanHint'))}"><input id="dlLimitLan" type="checkbox"${settings.gameBandwidthLanExempt ? ' checked' : ''}> ${e(t('downloads.limitLan'))}</label>
       <button class="btn small">${e(t('downloads.limitSave'))}</button>
       <span class="muted">${e(t('downloads.limitHint'))}</span>
     </form>
@@ -273,8 +274,9 @@ function renderDownloads(box, stats, rows, settings) {
   $('.dl-limit', box).onsubmit = (ev) => {
     ev.preventDefault();
     helpers.guard(async () => {
-      const saved = await helpers.api('/logs/settings', { method: 'PUT', body: { gameBandwidthMbps: $('#dlLimit', box).value.trim().replace(',', '.') } });
+      const saved = await helpers.api('/logs/settings', { method: 'PUT', body: { gameBandwidthMbps: $('#dlLimit', box).value.trim().replace(',', '.'), gameBandwidthLanExempt: $('#dlLimitLan', box).checked } });
       $('#dlLimit', box).value = saved.gameBandwidthMbps || '';
+      $('#dlLimitLan', box).checked = saved.gameBandwidthLanExempt;
       helpers.toast(saved.gameBandwidthMbps ? t('downloads.limitSaved', { mbps: saved.gameBandwidthMbps }) : t('downloads.limitOff'));
     });
   };

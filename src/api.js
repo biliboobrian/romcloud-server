@@ -19,7 +19,7 @@ import { BUNDLE_ID_RE, bundlePath, fileInFolder, packExtension, packManifestEntr
 import { packedFileStream, queueFolderPack } from './folder-pack.js';
 import { queueChdConversion } from './chd.js';
 import { HttpError } from './http-error.js';
-import { gameBandwidthMbps, gameLimiter, sendThrottled, setGameBandwidthMbps } from './throttle.js';
+import { gameBandwidthLanExempt, gameBandwidthMbps, gameLimiter, sendThrottled, setGameBandwidthLanExempt, setGameBandwidthMbps } from './throttle.js';
 import { LANGUAGES, localize, requestLanguage, token } from './i18n.js';
 import { setGroup } from './groups.js';
 import { cancelJob, enqueueConvert, enqueueScrape, listJobs } from './jobs.js';
@@ -550,7 +550,7 @@ api.delete('/games/:id', (req, res) => {
 
 /** Fichier d'un jeu envoyé en téléchargement (reprise par Range), au débit fixé s'il y en a un (throttle.js). */
 function downloadGameFile(req, res, next, file, name) {
-  const limiter = gameLimiter();
+  const limiter = gameLimiter(req);
   if (limiter) return sendThrottled(req, res, file, name, limiter);
   res.download(file, name, { dotfiles: 'allow' }, (err) => {
     if (err && !res.headersSent) next(new HttpError(404, 'errors.fileNotFound'));
@@ -589,7 +589,7 @@ api.get('/games/:id/file', (req, res, next) => {
         res.set({ 'Content-Type': 'application/octet-stream', 'Content-Length': String(packed.size), 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
         res.on('close', () => stream.destroy());
         stream.on('error', () => res.destroy());
-        const limiter = gameLimiter();
+        const limiter = gameLimiter(req);
         (limiter ? stream.pipe(limiter.stream()) : stream).pipe(res);
         return;
       }
@@ -997,11 +997,13 @@ api.get('/logs/downloads', (req, res) => res.json(listDownloads(req.query)));
 api.get('/logs/downloads/stats', (req, res) => res.json(downloadStats(req.query)));
 // Espace disque utilisé, en arborescence (ROMs par système, sauvegardes par profil…) ; ?refresh=1 : recalculé.
 api.get('/logs/disk', h(async (req, res) => res.json(await diskUsage({ refresh: req.query.refresh === '1' }))));
-// Réglages du serveur : { gameBandwidthMbps } débit total d'envoi des jeux en Mbit/s (0 : pas de limite).
-const serverSettings = () => ({ gameBandwidthMbps: gameBandwidthMbps() });
+// Réglages du serveur : { gameBandwidthMbps } débit total d'envoi des jeux en Mbit/s (0 : pas de limite) ;
+// { gameBandwidthLanExempt } appareils du réseau local non limités.
+const serverSettings = () => ({ gameBandwidthMbps: gameBandwidthMbps(), gameBandwidthLanExempt: gameBandwidthLanExempt() });
 api.get('/logs/settings', (req, res) => res.json(serverSettings()));
 api.put('/logs/settings', (req, res) => {
   if (req.body?.gameBandwidthMbps !== undefined) setGameBandwidthMbps(req.body.gameBandwidthMbps);
+  if (req.body?.gameBandwidthLanExempt !== undefined) setGameBandwidthLanExempt(req.body.gameBandwidthLanExempt);
   res.json(serverSettings());
 });
 api.delete('/logs/downloads', (req, res) => {
