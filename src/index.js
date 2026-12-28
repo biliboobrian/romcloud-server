@@ -8,6 +8,7 @@ import { defaultLanguage, t, translateToken } from './i18n.js';
 import { scanAll } from './library.js';
 import { startMirrorRefresh } from './emulator-mirror.js';
 import { cleanStoredPlayers, purgeDroppedSystems } from './systems.js';
+import { gameBandwidthMbps } from './throttle.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -39,6 +40,7 @@ const server = app.listen(config.port, config.host, () => {
   console.log(t(defaultLanguage, 'log.started', { port: config.port }));
   for (const a of addresses) console.log(`  → ${a}`);
   console.log(t(defaultLanguage, 'log.roms', { dir: config.romsDir }));
+  if (gameBandwidthMbps() > 0) console.log(t(defaultLanguage, 'log.gameBandwidth', { mbps: gameBandwidthMbps() }));
   console.log(t(defaultLanguage, config.apiKey ? 'log.apiKeyOn' : 'log.apiKeyOff'));
   console.log(t(defaultLanguage, config.adminKey ? 'log.adminKeyOn' : 'log.adminKeyOff'));
   console.log(t(defaultLanguage, screenscraperEnabled() ? 'log.ssOn' : 'log.ssOff'));

@@ -37,6 +37,10 @@ export const config = {
   language: (env.DEFAULT_LANGUAGE || 'en').toLowerCase(),
   // Taille max. d'un fichier envoyé depuis l'interface web (en Mo).
   maxUploadMb: Number(env.MAX_UPLOAD_MB || 16384),
+  // Débit total d'envoi des jeux aux applications, en Mbit/s, partagé entre les téléchargements en
+  // cours (throttle.js) ; 0 : pas de limite. Valeur de départ : le réglage de l'interface
+  // d'administration, une fois enregistré, la remplace.
+  gameBandwidthMbps: Math.max(0, Number(env.GAME_BANDWIDTH_MBPS) || 0),
   // Au-delà de cette taille, on ne calcule pas CRC/MD5 (ScreenScraper se rabat sur nom + taille).
   hashMaxMb: Number(env.HASH_MAX_MB || 1024),
   // Jeux scrapés en même temps par une tâche (1 à 16) ; ScreenScraper limite aussi le nombre de

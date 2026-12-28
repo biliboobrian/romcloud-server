@@ -19,6 +19,7 @@ import { BUNDLE_ID_RE, bundlePath, fileInFolder, packExtension, packManifestEntr
 import { packedFileStream, queueFolderPack } from './folder-pack.js';
 import { queueChdConversion } from './chd.js';
 import { HttpError } from './http-error.js';
+import { gameBandwidthMbps, gameLimiter, sendThrottled, setGameBandwidthMbps } from './throttle.js';
 import { LANGUAGES, localize, requestLanguage, token } from './i18n.js';
 import { setGroup } from './groups.js';
 import { cancelJob, enqueueConvert, enqueueScrape, listJobs } from './jobs.js';
@@ -547,6 +548,15 @@ api.delete('/games/:id', (req, res) => {
   res.status(204).end();
 });
 
+/** Fichier d'un jeu envoyé en téléchargement (reprise par Range), au débit fixé s'il y en a un (throttle.js). */
+function downloadGameFile(req, res, next, file, name) {
+  const limiter = gameLimiter();
+  if (limiter) return sendThrottled(req, res, file, name, limiter);
+  res.download(file, name, { dotfiles: 'allow' }, (err) => {
+    if (err && !res.headersSent) next(new HttpError(404, 'errors.fileNotFound'));
+  });
+}
+
 // Jeu en dossier : fichiers notés dans le journal des téléchargements à partir de cette taille.
 const FOLDER_LOG_MIN_BYTES = 8 * 1024 * 1024;
 
@@ -578,7 +588,9 @@ api.get('/games/:id/file', (req, res, next) => {
         const stream = packedFileStream(dir, rel, packed);
         res.set({ 'Content-Type': 'application/octet-stream', 'Content-Length': String(packed.size), 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
         res.on('close', () => stream.destroy());
-        stream.on('error', () => res.destroy()).pipe(res);
+        stream.on('error', () => res.destroy());
+        const limiter = gameLimiter();
+        (limiter ? stream.pipe(limiter.stream()) : stream).pipe(res);
         return;
       }
       name += packExtension(packed.format);
@@ -588,14 +600,10 @@ api.get('/games/:id/file', (req, res, next) => {
     if (size >= FOLDER_LOG_MIN_BYTES) {
       logDownload(req, res, { kind: 'game', itemId: row.id, systemId: row.system_id, label: `${row.file_name}/${rel}`, fileSize: size });
     }
-    return res.download(file, name, { dotfiles: 'allow' }, (err) => {
-      if (err && !res.headersSent) next(new HttpError(404, 'errors.fileNotFound'));
-    });
+    return downloadGameFile(req, res, next, file, name);
   }
   logDownload(req, res, { kind: 'game', itemId: row.id, systemId: row.system_id, label: row.file_name, fileSize: row.size });
-  res.download(gameFilePath(row), row.file_name, { dotfiles: 'allow' }, (err) => {
-    if (err && !res.headersSent) next(new HttpError(404, 'errors.fileNotFound'));
-  });
+  downloadGameFile(req, res, next, gameFilePath(row), row.file_name);
 });
 
 // Jeu en dossier (PC) : ses fichiers ({ path, size }), à télécharger un par un, et ses exécutables ;
@@ -616,9 +624,7 @@ api.get('/games/:id/bundle', (req, res, next) => {
   if (size >= FOLDER_LOG_MIN_BYTES) {
     logDownload(req, res, { kind: 'game', itemId: row.id, systemId: row.system_id, label: `${row.file_name}/${id}.zst`, fileSize: size });
   }
-  res.download(file, `${id}.zst`, { dotfiles: 'allow' }, (err) => {
-    if (err && !res.headersSent) next(new HttpError(404, 'errors.fileNotFound'));
-  });
+  downloadGameFile(req, res, next, file, `${id}.zst`);
 });
 
 // Jeu PC : compression fichier par fichier en zstd ({ mode: "zstd" ; « xz », « zip » acceptés, même effet) ou
@@ -991,6 +997,13 @@ api.get('/logs/downloads', (req, res) => res.json(listDownloads(req.query)));
 api.get('/logs/downloads/stats', (req, res) => res.json(downloadStats(req.query)));
 // Espace disque utilisé, en arborescence (ROMs par système, sauvegardes par profil…) ; ?refresh=1 : recalculé.
 api.get('/logs/disk', h(async (req, res) => res.json(await diskUsage({ refresh: req.query.refresh === '1' }))));
+// Réglages du serveur : { gameBandwidthMbps } débit total d'envoi des jeux en Mbit/s (0 : pas de limite).
+const serverSettings = () => ({ gameBandwidthMbps: gameBandwidthMbps() });
+api.get('/logs/settings', (req, res) => res.json(serverSettings()));
+api.put('/logs/settings', (req, res) => {
+  if (req.body?.gameBandwidthMbps !== undefined) setGameBandwidthMbps(req.body.gameBandwidthMbps);
+  res.json(serverSettings());
+});
 api.delete('/logs/downloads', (req, res) => {
   clearDownloads();
   res.status(204).end();

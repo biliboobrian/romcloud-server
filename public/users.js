@@ -102,8 +102,8 @@ async function render() {
     if (tab === 'disk') return renderDisk(box, await helpers.api(`/logs/disk${diskRefresh ? '?refresh=1' : ''}`));
     if (tab === 'downloads') {
       const query = new URLSearchParams(Object.entries(dlFilters).filter(([, v]) => v !== '' && v != null)).toString();
-      const [stats, rows] = await Promise.all([helpers.api(`/logs/downloads/stats?${query}`), helpers.api(`/logs/downloads?${query}&limit=200`)]);
-      return renderDownloads(box, stats, rows);
+      const [stats, rows, settings] = await Promise.all([helpers.api(`/logs/downloads/stats?${query}`), helpers.api(`/logs/downloads?${query}&limit=200`), helpers.api('/logs/settings')]);
+      return renderDownloads(box, stats, rows, settings);
     }
     return renderErrors(box, await helpers.api('/logs/errors'));
   });
@@ -218,8 +218,8 @@ function renderDisk(box, usage) {
 const kindLabel = (k) => t(`downloads.kind.${k}`);
 const userLabel = (r) => (r.userId == null ? t('users.anonymous') : r.username || `#${r.userId}`);
 
-/** Onglet Téléchargements : filtres, totaux, statistiques et journal. */
-function renderDownloads(box, stats, rows) {
+/** Onglet Téléchargements : débit maximal des jeux, filtres, totaux, statistiques et journal. */
+function renderDownloads(box, stats, rows, settings) {
   const e = helpers.escapeHtml;
   const counts = (r) => `<td>${r.downloads}</td><td>${r.completed}</td><td>${r.requests - r.downloads}</td><td>${e(formatSize(r.bytes))}</td>`;
   const countHeaders = [t('downloads.count'), t('downloads.completed'), t('downloads.resumes'), t('downloads.volume')];
@@ -230,6 +230,13 @@ function renderDownloads(box, stats, rows) {
   ].filter(Boolean);
   const total = stats.totals;
   box.innerHTML = `
+    <form class="line dl-filters dl-limit" title="${e(t('downloads.limitHint'))}">
+      <label for="dlLimit">${e(t('downloads.limit'))}</label>
+      <input id="dlLimit" type="number" min="0" max="100000" step="any" inputmode="decimal" placeholder="${e(t('downloads.limitNone'))}" value="${settings.gameBandwidthMbps || ''}">
+      <span>Mbit/s</span>
+      <button class="btn small">${e(t('downloads.limitSave'))}</button>
+      <span class="muted">${e(t('downloads.limitHint'))}</span>
+    </form>
     <div class="line dl-filters">
       ${select('days', [[7, t('downloads.days', { n: 7 })], [30, t('downloads.days', { n: 30 })], [90, t('downloads.days', { n: 90 })], [0, t('downloads.allTime')]], dlFilters.days)}
       ${select('kind', [['', t('downloads.allKinds')], ...['game', 'bios', 'emulator'].map((k) => [k, kindLabel(k)])], dlFilters.kind)}
@@ -263,6 +270,14 @@ function renderDownloads(box, stats, rows) {
         <td><strong>${e(r.title || r.label || `#${r.itemId}`)}</strong><br><span class="muted">${e([kindLabel(r.kind), r.systemId, r.resumed && t('downloads.resumed'), !r.complete && t('downloads.incomplete')].filter(Boolean).join(' · '))}</span></td>
         <td>${e(formatSize(r.bytes))}${r.fileSize ? `<br><span class="muted">/ ${e(formatSize(r.fileSize))}</span>` : ''}</td>
         <td>${e(r.ip || '–')}</td></tr>`), t('downloads.empty'))}</section>`;
+  $('.dl-limit', box).onsubmit = (ev) => {
+    ev.preventDefault();
+    helpers.guard(async () => {
+      const saved = await helpers.api('/logs/settings', { method: 'PUT', body: { gameBandwidthMbps: $('#dlLimit', box).value.trim().replace(',', '.') } });
+      $('#dlLimit', box).value = saved.gameBandwidthMbps || '';
+      helpers.toast(saved.gameBandwidthMbps ? t('downloads.limitSaved', { mbps: saved.gameBandwidthMbps }) : t('downloads.limitOff'));
+    });
+  };
   for (const el of $$('[data-dl]', box)) {
     el.onchange = () => {
       dlFilters[el.dataset.dl] = el.value;

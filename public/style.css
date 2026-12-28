@@ -260,6 +260,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .tag.req { color: var(--warn); border-color: var(--warn); }
 /* Téléchargements : filtres et totaux. */
 .dl-filters { flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.dl-limit input { width: 110px; }
 .dl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 8px; }
 .dl-tiles > div { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
 .dl-tiles strong { font-size: 20px; }
